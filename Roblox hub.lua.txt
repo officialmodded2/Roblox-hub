@@ -1,0 +1,1760 @@
+-- ═══════════════════════════════════════════════════════════════
+--  SOLIX HUB  |  Rivals — PC Only  |  v3.0
+--  Features: Sky Strafe · Ragebot · Behind TP · Blink TP · Wallbang
+--             Bypass · ESP · Anti-AC · OOB Disable · Rivals Fire Remote
+--  Executor: Xeno / Delta / KRNL (PC)
+-- ═══════════════════════════════════════════════════════════════
+
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local TweenService     = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace        = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local lp   = Players.LocalPlayer
+local cam  = Workspace.CurrentCamera
+local char = lp.Character or lp.CharacterAdded:Wait()
+local root = char:WaitForChild("HumanoidRootPart")
+local hum  = char:WaitForChild("Humanoid")
+
+lp.CharacterAdded:Connect(function(c)
+    char = c
+    root = c:WaitForChild("HumanoidRootPart")
+    hum  = c:WaitForChild("Humanoid")
+end)
+
+-- ═══════════════════════════════════════════════════════════════
+--  RIVALS INTERNAL MODULE REFS  (wrapped — safe if unavailable)
+-- ═══════════════════════════════════════════════════════════════
+local rivalsReady = false
+local rivalsEnums, rivalsFighter
+
+task.defer(function()
+    pcall(function()
+        rivalsEnums   = require(ReplicatedStorage.Modules.EnumLibrary)
+        rivalsFighter = require(lp.PlayerScripts.Controllers.FighterController)
+        rivalsReady   = true
+    end)
+end)
+
+local RIVALS_SHOOT_HEIGHTS = {0,12,16,20,24,28,32,36,40,50,60,75,90,115,130,145,160,175,190,205,220,235,250,275}
+
+-- ═══════════════════════════════════════════════════════════════
+--  SETTINGS
+-- ═══════════════════════════════════════════════════════════════
+local S = {
+    -- Strafe
+    StrafeEnabled   = false,
+    StrafeRadius    = 6,
+    StrafeSpeed     = 3,
+    StrafeDirection = 1,
+    FaceTarget      = true,
+    -- Sky strafe
+    SkyStrafe       = false,
+    SkyHeight       = 80,
+    DropOnDisable   = true,
+    -- Target
+    AutoRetarget    = true,
+    TargetName      = "",
+    -- Ragebot
+    RagebotEnabled  = false,
+    RagebotFOV      = 120,
+    HitPart         = "Head",
+    Wallbang        = false,
+    VisibilityCheck = true,
+    AutoShoot       = false,
+    TriggerBot      = false,
+    TriggerFOV      = 15,
+    SilentAim       = false,
+    RagebotDelay    = 80,
+    ShootRange      = 500,
+    HitChance       = 100,
+    Prediction      = false,
+    PredictionAmt   = 0.12,
+    RandomPart      = false,
+    -- Behind TP
+    BehindTP        = false,  -- float behind locked target
+    BehindTPDist    = 3,      -- studs behind target's back
+    BehindTPHeight  = 12,     -- studs above target
+    WeaponHide      = false,  -- hide weapon parts when floating in sky
+    -- Blink TP
+    BlinkTP         = false,  -- blink away when enemy starts melee/fire
+    BlinkDist       = 20,     -- XZ distance to blink
+    BlinkHeight     = 25,     -- Y height to blink up to
+    CounterOnStop   = true,   -- fire at enemy the moment they stop attacking
+    BlinkRange      = 15,     -- studs — only blink if enemy within this range
+    -- Rivals Fire Remote
+    RivalsAutoShoot = false,  -- use Rivals' internal UseItem remote (true wallbang)
+    -- Anti-Cheat Bypass
+    ACBypass        = true,
+    SmoothStrafe    = true,
+    StrafeSmooth    = 30,
+    HumanDelay      = true,
+    DelayVariance   = 25,
+    MicroJitter     = false,
+    JitterAmount    = 3,
+    AntiFlying      = true,
+    GUIHide         = true,
+    PanicEnabled    = true,
+    -- OOB
+    DisableOOB      = true,   -- prevent out-of-bounds kick
+    -- Projectile Bypass
+    HitboxExpander      = false,
+    HitboxSize          = 8,
+    ProjBypass          = false,
+    ProjSpeedBoost      = false,
+    ProjSpeedMult       = 3,
+    ProjWallbang        = false,
+    BulletBypass        = true,
+    ArrowBypass         = true,
+    DaggerBypass        = true,
+    SlingshotBypass     = true,
+    -- ESP
+    ESPEnabled  = false,
+    BoxESP      = true,
+    HealthESP   = true,
+    NameESP     = true,
+    OutlineESP  = true,
+    ESPColor    = Color3.fromRGB(75, 115, 255),
+    ESPMaxDist  = 1000,
+}
+
+-- ═══════════════════════════════════════════════════════════════
+--  THEME
+-- ═══════════════════════════════════════════════════════════════
+local T = {
+    BG        = Color3.fromRGB(11, 11, 19),
+    Sidebar   = Color3.fromRGB(17, 17, 29),
+    Accent    = Color3.fromRGB(75, 115, 255),
+    AccentDim = Color3.fromRGB(40, 65, 150),
+    AccentRed = Color3.fromRGB(220, 50, 50),
+    Text      = Color3.fromRGB(235, 235, 255),
+    TextMuted = Color3.fromRGB(120, 120, 160),
+    Btn       = Color3.fromRGB(26, 26, 46),
+    BtnHover  = Color3.fromRGB(38, 38, 68),
+    TogOn     = Color3.fromRGB(70, 200, 110),
+    TogOff    = Color3.fromRGB(50, 50, 76),
+    Sep       = Color3.fromRGB(32, 32, 55),
+    Red       = Color3.fromRGB(200, 50, 50),
+}
+
+-- ═══════════════════════════════════════════════════════════════
+--  GUI ROOT
+-- ═══════════════════════════════════════════════════════════════
+if lp.PlayerGui:FindFirstChild("SolixHub_Rivals") then
+    lp.PlayerGui.SolixHub_Rivals:Destroy()
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name           = "SolixHub_Rivals"
+gui.ResetOnSpawn   = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent         = lp.PlayerGui
+
+-- ── Open Button (shown when hub is closed) ───────────────────────
+local openBtn = Instance.new("TextButton")
+openBtn.Text             = "⚡ SOLIX"
+openBtn.Size             = UDim2.new(0, 82, 0, 28)
+openBtn.Position         = UDim2.new(0, 12, 0, 12)
+openBtn.BackgroundColor3 = T.Accent
+openBtn.TextColor3       = Color3.new(1, 1, 1)
+openBtn.TextSize         = 12
+openBtn.Font             = Enum.Font.GothamBold
+openBtn.BorderSizePixel  = 0
+openBtn.Visible          = false
+openBtn.Parent           = gui
+Instance.new("UICorner", openBtn).CornerRadius = UDim.new(0, 6)
+local openStroke = Instance.new("UIStroke", openBtn)
+openStroke.Color     = Color3.fromRGB(120, 150, 255)
+openStroke.Thickness = 1
+
+local win = Instance.new("Frame")
+win.Size               = UDim2.new(0, 600, 0, 390)
+win.Position           = UDim2.new(0.5, -300, 0.5, -195)
+win.BackgroundColor3   = T.BG
+win.BorderSizePixel    = 0
+win.ClipsDescendants   = true
+win.Parent             = gui
+Instance.new("UICorner", win).CornerRadius = UDim.new(0, 10)
+
+local winStroke = Instance.new("UIStroke", win)
+winStroke.Color        = T.Accent
+winStroke.Thickness    = 1.5
+winStroke.Transparency = 0.45
+
+local function setHubVisible(visible)
+    win.Visible     = visible
+    openBtn.Visible = not visible
+end
+
+openBtn.MouseButton1Click:Connect(function() setHubVisible(true) end)
+
+-- ── Top bar ──────────────────────────────────────────────────────
+local topBar = Instance.new("Frame")
+topBar.Size             = UDim2.new(1, 0, 0, 40)
+topBar.BackgroundColor3 = T.Sidebar
+topBar.BorderSizePixel  = 0
+topBar.Parent           = win
+Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 10)
+
+local topFix = Instance.new("Frame")
+topFix.Size             = UDim2.new(1, 0, 0.5, 0)
+topFix.Position         = UDim2.new(0, 0, 0.5, 0)
+topFix.BackgroundColor3 = T.Sidebar
+topFix.BorderSizePixel  = 0
+topFix.Parent           = topBar
+
+local title = Instance.new("TextLabel")
+title.Text           = "⚡  SOLIX HUB"
+title.Size           = UDim2.new(0, 175, 1, 0)
+title.Position       = UDim2.new(0, 14, 0, 0)
+title.BackgroundTransparency = 1
+title.TextColor3     = T.Text
+title.TextSize       = 15
+title.Font           = Enum.Font.GothamBold
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent         = topBar
+
+local badge = Instance.new("TextLabel")
+badge.Text             = "RIVALS"
+badge.Size             = UDim2.new(0, 50, 0, 18)
+badge.Position         = UDim2.new(0, 152, 0, 11)
+badge.BackgroundColor3 = T.Accent
+badge.TextColor3       = Color3.new(1,1,1)
+badge.TextSize         = 10
+badge.Font             = Enum.Font.GothamBold
+badge.BorderSizePixel  = 0
+badge.Parent           = topBar
+Instance.new("UICorner", badge).CornerRadius = UDim.new(0, 4)
+
+local function makeTopBtn(label, xOffset, bg)
+    local b = Instance.new("TextButton")
+    b.Text             = label
+    b.Size             = UDim2.new(0, 28, 0, 28)
+    b.Position         = UDim2.new(1, xOffset, 0, 6)
+    b.BackgroundColor3 = bg
+    b.TextColor3       = Color3.new(1,1,1)
+    b.TextSize         = 14
+    b.Font             = Enum.Font.GothamBold
+    b.BorderSizePixel  = 0
+    b.Parent           = topBar
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    return b
+end
+
+local closeBtn = makeTopBtn("✕", -34, T.Red)
+local minBtn   = makeTopBtn("−", -68, T.Btn)
+
+closeBtn.MouseButton1Click:Connect(function() setHubVisible(false) end)
+
+local minimized  = false
+local WIN_FULL   = UDim2.new(0, 600, 0, 390)
+local WIN_MIN    = UDim2.new(0, 600, 0, 40)
+local TWEEN_INFO = TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+
+minBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    TweenService:Create(win, TWEEN_INFO, { Size = minimized and WIN_MIN or WIN_FULL }):Play()
+    minBtn.Text = minimized and "+" or "−"
+end)
+
+-- Drag
+do
+    local dragging, ds, ws = false, nil, nil
+    topBar.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging, ds, ws = true, i.Position, win.Position
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(i)
+        if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then
+            local d = i.Position - ds
+            win.Position = UDim2.new(ws.X.Scale, ws.X.Offset+d.X, ws.Y.Scale, ws.Y.Offset+d.Y)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+    end)
+end
+
+-- ── Sidebar ───────────────────────────────────────────────────────
+local sidebar = Instance.new("Frame")
+sidebar.Size             = UDim2.new(0, 130, 1, -40)
+sidebar.Position         = UDim2.new(0, 0, 0, 40)
+sidebar.BackgroundColor3 = T.Sidebar
+sidebar.BorderSizePixel  = 0
+sidebar.Parent           = win
+
+local sideLL = Instance.new("UIListLayout", sidebar)
+sideLL.Padding = UDim.new(0, 4)
+local sideP = Instance.new("UIPadding", sidebar)
+sideP.PaddingTop = UDim.new(0,10); sideP.PaddingLeft = UDim.new(0,8); sideP.PaddingRight = UDim.new(0,8)
+
+local content = Instance.new("Frame")
+content.Size                = UDim2.new(1,-130,1,-40)
+content.Position            = UDim2.new(0,130,0,40)
+content.BackgroundTransparency = 1
+content.Parent              = win
+
+-- ═══════════════════════════════════════════════════════════════
+--  UI HELPERS
+-- ═══════════════════════════════════════════════════════════════
+local function newPage(name)
+    local f = Instance.new("ScrollingFrame")
+    f.Name = name; f.Size = UDim2.new(1,0,1,0)
+    f.BackgroundTransparency = 1; f.BorderSizePixel = 0
+    f.ScrollBarThickness = 3; f.ScrollBarImageColor3 = T.Accent
+    f.CanvasSize = UDim2.new(0,0,0,0); f.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    f.Visible = false; f.Parent = content
+    local l = Instance.new("UIListLayout",f); l.Padding = UDim.new(0,6)
+    local p = Instance.new("UIPadding",f)
+    p.PaddingTop = UDim.new(0,10); p.PaddingLeft = UDim.new(0,10); p.PaddingRight = UDim.new(0,10)
+    return f
+end
+
+local function addHeader(parent, text, color)
+    local lbl = Instance.new("TextLabel")
+    lbl.Text = text; lbl.Size = UDim2.new(1,0,0,22)
+    lbl.BackgroundTransparency = 1
+    lbl.TextColor3 = color or T.Accent
+    lbl.TextSize = 11; lbl.Font = Enum.Font.GothamBold
+    lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = parent
+    local line = Instance.new("Frame"); line.Size = UDim2.new(1,0,0,1)
+    line.BackgroundColor3 = T.Sep; line.BorderSizePixel = 0; line.Parent = parent
+end
+
+local function addToggle(parent, label, key, default)
+    local current = (S[key] ~= nil) and S[key] or default
+    S[key] = current
+
+    local row = Instance.new("Frame"); row.Size = UDim2.new(1,0,0,34)
+    row.BackgroundColor3 = T.Btn; row.BorderSizePixel = 0; row.Parent = parent
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0,6)
+
+    local lbl = Instance.new("TextLabel"); lbl.Text = label
+    lbl.Size = UDim2.new(1,-58,1,0); lbl.Position = UDim2.new(0,10,0,0)
+    lbl.BackgroundTransparency = 1; lbl.TextColor3 = T.Text
+    lbl.TextSize = 12; lbl.Font = Enum.Font.Gotham
+    lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = row
+
+    local tog = Instance.new("TextButton"); tog.Size = UDim2.new(0,44,0,22)
+    tog.Position = UDim2.new(1,-52,0.5,-11); tog.Text = ""; tog.BorderSizePixel = 0
+    tog.BackgroundColor3 = current and T.TogOn or T.TogOff; tog.Parent = row
+    Instance.new("UICorner", tog).CornerRadius = UDim.new(1,0)
+
+    local knob = Instance.new("Frame", tog); knob.Size = UDim2.new(0,16,0,16)
+    knob.Position = current and UDim2.new(1,-18,0.5,-8) or UDim2.new(0,2,0.5,-8)
+    knob.BackgroundColor3 = Color3.new(1,1,1); knob.BorderSizePixel = 0
+    Instance.new("UICorner", knob).CornerRadius = UDim.new(1,0)
+
+    local on = current
+    tog.MouseButton1Click:Connect(function()
+        on = not on; S[key] = on
+        tog.BackgroundColor3 = on and T.TogOn or T.TogOff
+        TweenService:Create(knob, TweenInfo.new(0.15), {
+            Position = on and UDim2.new(1,-18,0.5,-8) or UDim2.new(0,2,0.5,-8)
+        }):Play()
+    end)
+    row.MouseEnter:Connect(function() TweenService:Create(row,TweenInfo.new(0.1),{BackgroundColor3=T.BtnHover}):Play() end)
+    row.MouseLeave:Connect(function() TweenService:Create(row,TweenInfo.new(0.1),{BackgroundColor3=T.Btn}):Play() end)
+
+    return function(val)
+        on = val; S[key] = val
+        tog.BackgroundColor3 = val and T.TogOn or T.TogOff
+        knob.Position = val and UDim2.new(1,-18,0.5,-8) or UDim2.new(0,2,0.5,-8)
+    end
+end
+
+local function addSlider(parent, label, key, mn, mx, default)
+    S[key] = S[key] ~= nil and S[key] or default
+    local current = S[key]
+    local row = Instance.new("Frame"); row.Size = UDim2.new(1,0,0,46)
+    row.BackgroundColor3 = T.Btn; row.BorderSizePixel = 0; row.Parent = parent
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0,6)
+
+    local lbl = Instance.new("TextLabel"); lbl.Text = label.."  "..tostring(current)
+    lbl.Size = UDim2.new(1,-10,0,20); lbl.Position = UDim2.new(0,10,0,4)
+    lbl.BackgroundTransparency = 1; lbl.TextColor3 = T.Text
+    lbl.TextSize = 12; lbl.Font = Enum.Font.Gotham
+    lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = row
+
+    local track = Instance.new("Frame"); track.Size = UDim2.new(1,-20,0,6)
+    track.Position = UDim2.new(0,10,0,30); track.BackgroundColor3 = T.Sep
+    track.BorderSizePixel = 0; track.Parent = row
+    Instance.new("UICorner", track).CornerRadius = UDim.new(1,0)
+
+    local fill = Instance.new("Frame", track)
+    fill.Size = UDim2.new((current-mn)/(mx-mn),0,1,0)
+    fill.BackgroundColor3 = T.Accent; fill.BorderSizePixel = 0
+    Instance.new("UICorner", fill).CornerRadius = UDim.new(1,0)
+
+    local knob = Instance.new("TextButton", track)
+    knob.Size = UDim2.new(0,14,0,14); knob.Text = ""; knob.BorderSizePixel = 0
+    knob.Position = UDim2.new((current-mn)/(mx-mn),-7,0.5,-7)
+    knob.BackgroundColor3 = T.Accent
+    Instance.new("UICorner", knob).CornerRadius = UDim.new(1,0)
+
+    local drag = false
+    knob.MouseButton1Down:Connect(function() drag = true end)
+    UserInputService.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 then drag = false end
+    end)
+    UserInputService.InputChanged:Connect(function(i)
+        if drag and i.UserInputType == Enum.UserInputType.MouseMovement then
+            local rel = math.clamp((i.Position.X - track.AbsolutePosition.X)/track.AbsoluteSize.X, 0, 1)
+            local val = math.round(mn + rel*(mx-mn))
+            S[key] = val
+            fill.Size = UDim2.new(rel,0,1,0); knob.Position = UDim2.new(rel,-7,0.5,-7)
+            lbl.Text = label.."  "..tostring(val)
+        end
+    end)
+end
+
+local function addChoiceRow(parent, label, key, choices, default)
+    S[key] = S[key] ~= nil and S[key] or default
+    local row = Instance.new("Frame"); row.Size = UDim2.new(1,0,0,34)
+    row.BackgroundColor3 = T.Btn; row.BorderSizePixel = 0; row.Parent = parent
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0,6)
+
+    local lbl = Instance.new("TextLabel"); lbl.Text = label
+    lbl.Size = UDim2.new(0.48,0,1,0); lbl.Position = UDim2.new(0,10,0,0)
+    lbl.BackgroundTransparency = 1; lbl.TextColor3 = T.Text
+    lbl.TextSize = 12; lbl.Font = Enum.Font.Gotham
+    lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = row
+
+    local idx = 1
+    for i,c in ipairs(choices) do if c.value == S[key] then idx = i end end
+
+    local btn = Instance.new("TextButton"); btn.Size = UDim2.new(0,130,0,24)
+    btn.Position = UDim2.new(1,-138,0.5,-12); btn.BackgroundColor3 = T.AccentDim
+    btn.TextColor3 = T.Text; btn.TextSize = 12; btn.Font = Enum.Font.Gotham
+    btn.Text = choices[idx].label; btn.BorderSizePixel = 0; btn.Parent = row
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0,5)
+
+    btn.MouseButton1Click:Connect(function()
+        idx = (idx % #choices) + 1
+        S[key] = choices[idx].value; btn.Text = choices[idx].label
+    end)
+end
+
+local function addStatusLabel(parent, defaultText)
+    local lbl = Instance.new("TextLabel")
+    lbl.Text = defaultText; lbl.Size = UDim2.new(1,0,0,28)
+    lbl.BackgroundColor3 = T.BG; lbl.BorderSizePixel = 0
+    lbl.TextColor3 = T.Accent; lbl.TextSize = 12; lbl.Font = Enum.Font.GothamBold
+    lbl.TextXAlignment = Enum.TextXAlignment.Center; lbl.Parent = parent
+    Instance.new("UICorner", lbl).CornerRadius = UDim.new(0,5)
+    return lbl
+end
+
+local function addColorPicker(parent, label, key, defaultColor)
+    S[key] = S[key] or defaultColor
+    local presets = {
+        Color3.fromRGB(220,50,50), Color3.fromRGB(255,140,0), Color3.fromRGB(255,215,0),
+        Color3.fromRGB(60,210,80), Color3.fromRGB(0,200,220), Color3.fromRGB(75,115,255),
+        Color3.fromRGB(160,60,220), Color3.fromRGB(235,235,255),
+    }
+    local row = Instance.new("Frame"); row.Size = UDim2.new(1,0,0,62)
+    row.BackgroundColor3 = T.Btn; row.BorderSizePixel = 0; row.Parent = parent
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0,6)
+    local lbl = Instance.new("TextLabel"); lbl.Text = label
+    lbl.Size = UDim2.new(0.72,0,0,22); lbl.Position = UDim2.new(0,10,0,4)
+    lbl.BackgroundTransparency = 1; lbl.TextColor3 = T.Text
+    lbl.TextSize = 12; lbl.Font = Enum.Font.Gotham
+    lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = row
+    local preview = Instance.new("Frame")
+    preview.Size = UDim2.new(0,22,0,22); preview.Position = UDim2.new(1,-28,0,4)
+    preview.BackgroundColor3 = S[key]; preview.BorderSizePixel = 0; preview.Parent = row
+    Instance.new("UICorner", preview).CornerRadius = UDim.new(0,4)
+    local swatchContainer = Instance.new("Frame")
+    swatchContainer.Size = UDim2.new(1,-20,0,26); swatchContainer.Position = UDim2.new(0,10,0,32)
+    swatchContainer.BackgroundTransparency = 1; swatchContainer.Parent = row
+    local ul = Instance.new("UIListLayout", swatchContainer)
+    ul.FillDirection = Enum.FillDirection.Horizontal; ul.Padding = UDim.new(0,4)
+    local selectedDot = nil
+    for _, c in ipairs(presets) do
+        local sw = Instance.new("TextButton"); sw.Size = UDim2.new(0,24,0,24)
+        sw.BackgroundColor3 = c; sw.Text = ""; sw.BorderSizePixel = 0; sw.Parent = swatchContainer
+        Instance.new("UICorner", sw).CornerRadius = UDim.new(0,4)
+        local dot = Instance.new("Frame", sw); dot.Size = UDim2.new(0,6,0,6)
+        dot.Position = UDim2.new(0.5,-3,0.5,-3)
+        dot.BackgroundColor3 = Color3.new(1,1,1); dot.BorderSizePixel = 0
+        Instance.new("UICorner", dot).CornerRadius = UDim.new(1,0)
+        dot.Visible = false
+        if math.round(c.R*255)==math.round(S[key].R*255) and math.round(c.G*255)==math.round(S[key].G*255) and math.round(c.B*255)==math.round(S[key].B*255) then
+            dot.Visible = true; selectedDot = dot
+        end
+        sw.MouseButton1Click:Connect(function()
+            S[key] = c; preview.BackgroundColor3 = c
+            if selectedDot then selectedDot.Visible = false end
+            dot.Visible = true; selectedDot = dot
+        end)
+    end
+    return function(val) S[key] = val; preview.BackgroundColor3 = val end
+end
+
+-- ═══════════════════════════════════════════════════════════════
+--  PAGES
+-- ═══════════════════════════════════════════════════════════════
+local pages = {}
+local tabList = {
+    { name = "⚔️  Strafe",  key = "Strafe"   },
+    { name = "💥  Ragebot", key = "Ragebot"  },
+    { name = "🛡️  Bypass",  key = "Bypass"   },
+    { name = "👁   ESP",    key = "ESP"      },
+    { name = "🔒  Anti-AC", key = "AntiAC"   },
+    { name = "🎯  Target",  key = "Target"   },
+    { name = "⚙️  Settings",key = "Settings" },
+}
+for _, t in ipairs(tabList) do pages[t.key] = newPage(t.key) end
+
+-- ── STRAFE PAGE ───────────────────────────────────────────────────
+local sp = pages["Strafe"]
+addHeader(sp, "STRAFE MOVEMENT")
+addToggle(sp, "Enable Target Strafe",        "StrafeEnabled",   false)
+addToggle(sp, "Face Target While Strafing",  "FaceTarget",      true)
+addSlider(sp, "Radius (studs)", "StrafeRadius",  2, 25, 6)
+addSlider(sp, "Speed",          "StrafeSpeed",   1, 12, 3)
+addChoiceRow(sp, "Orbit Direction", "StrafeDirection", {
+    { label = "Clockwise ↻",        value =  1 },
+    { label = "Counter-clockwise ↺",value = -1 },
+}, 1)
+
+addHeader(sp, "SKY STRAFE")
+addToggle(sp, "Sky Mode  (orbit from above)", "SkyStrafe",     false)
+addToggle(sp, "Drop Back Down on Disable",    "DropOnDisable", true)
+addSlider(sp, "Sky Height (studs above target)", "SkyHeight", 20, 250, 80)
+
+-- ── RAGEBOT PAGE ──────────────────────────────────────────────────
+local rp = pages["Ragebot"]
+addHeader(rp, "RAGEBOT", T.AccentRed)
+addToggle(rp, "Enable Ragebot",                  "RagebotEnabled", false)
+addToggle(rp, "Auto Shoot  (tool:Activate)",      "AutoShoot",      false)
+addToggle(rp, "Rivals Fire Remote  (true wallbang)", "RivalsAutoShoot", false)
+addToggle(rp, "TriggerBot  (shoot on crosshair)", "TriggerBot",     false)
+addToggle(rp, "Silent Aim",                       "SilentAim",      false)
+addToggle(rp, "Velocity Prediction",              "Prediction",     false)
+addToggle(rp, "Random Body Part  (HVH)",          "RandomPart",     false)
+
+addHeader(rp, "VISIBILITY  /  WALLS", T.AccentRed)
+addToggle(rp, "Visibility Check  (need LOS)", "VisibilityCheck", true)
+addToggle(rp, "Wallbang  (shoot through walls)",  "Wallbang",    false)
+
+addHeader(rp, "AIM OPTIONS", T.AccentRed)
+addSlider(rp, "FOV (degrees)",        "RagebotFOV",    10, 360, 120)
+addSlider(rp, "Fire Delay (ms)",      "RagebotDelay",   0, 500,  80)
+addSlider(rp, "Shoot Range (studs)",  "ShootRange",    50, 700, 500)
+addSlider(rp, "Hit Chance %",         "HitChance",      1, 100, 100)
+addSlider(rp, "TriggerBot FOV (px)",  "TriggerFOV",     5,  80,  15)
+addSlider(rp, "Prediction Amount",    "PredictionAmt",  1,  50,  12)
+
+addChoiceRow(rp, "Hit Part", "HitPart", {
+    { label = "Head",          value = "Head"             },
+    { label = "Torso",         value = "Torso"            },
+    { label = "HRP",           value = "HumanoidRootPart" },
+    { label = "Random (HVH)", value = "Random"            },
+}, "Head")
+
+-- ── BEHIND TP ─────────────────────────────────────────────────────
+addHeader(rp, "BEHIND TP  (Float Behind Target)", T.AccentRed)
+addToggle(rp, "Behind TP  (teleport behind target)", "BehindTP",      false)
+addSlider(rp, "Behind Distance (studs)", "BehindTPDist",  1, 20,  3)
+addSlider(rp, "Float Height above target", "BehindTPHeight", 2, 60, 12)
+addToggle(rp, "Hide Weapon in Sky",              "WeaponHide",    false)
+
+-- ── BLINK TP ──────────────────────────────────────────────────────
+addHeader(rp, "BLINK TP  (Dodge on Attack)", T.AccentRed)
+addToggle(rp, "Blink TP  (dodge melee / ranged fire)", "BlinkTP",       false)
+addSlider(rp, "Blink Distance XZ (studs)",             "BlinkDist",      5, 60, 20)
+addSlider(rp, "Blink Height (studs up)",               "BlinkHeight",    5, 80, 25)
+addSlider(rp, "Trigger Range (studs)",                 "BlinkRange",     4, 40, 15)
+addToggle(rp, "Counter on Stop  (fire when they stop)","CounterOnStop", true)
+
+-- ── OOB DISABLE ───────────────────────────────────────────────────
+addHeader(rp, "ANTI-OOB", T.AccentRed)
+addToggle(rp, "Disable OOB  (no boundary kick)", "DisableOOB", true)
+
+local rbStatusLbl   = addStatusLabel(rp, "Ragebot: OFF")
+local blinkStatusLbl = addStatusLabel(rp, "Blink TP: IDLE")
+
+-- ── BYPASS PAGE ───────────────────────────────────────────────────
+local bp = pages["Bypass"]
+local AccentYellow = Color3.fromRGB(230, 190, 50)
+
+addHeader(bp, "HITBOX EXPANDER", AccentYellow)
+addToggle(bp, "Hitbox Expander  (all enemies)",   "HitboxExpander", false)
+addSlider(bp, "Hitbox Size (studs)", "HitboxSize", 4, 30, 8)
+
+addHeader(bp, "PROJECTILE BYPASS", AccentYellow)
+addToggle(bp, "Enable Projectile Bypass",          "ProjBypass",    false)
+addToggle(bp, "Projectile Wallbang  (thru walls)", "ProjWallbang",  false)
+addToggle(bp, "Speed Boost  (faster travel)",      "ProjSpeedBoost",false)
+addSlider(bp, "Speed Multiplier", "ProjSpeedMult", 2, 20, 3)
+
+addHeader(bp, "WEAPON HOOKS  (client-side — BasePart hook)", AccentYellow)
+addToggle(bp, "Bullets  / Guns       (client physics)",  "BulletBypass",    true)
+addToggle(bp, "Slingshot  / Pellet   (NOT patched ✓)",   "SlingshotBypass",  true)
+
+addHeader(bp, "SERVER-SIDE WEAPONS  (via Rivals Remote)", AccentYellow)
+addToggle(bp, "Bow  / Arrows    (server-side — remote)",  "ArrowBypass",     true)
+addToggle(bp, "Daggers  / Thrown  (server-side — remote)","DaggerBypass",    true)
+
+local bypassStatusLbl = addStatusLabel(bp, "Bypass: OFF")
+
+-- ── ESP PAGE ──────────────────────────────────────────────────────
+local ep = pages["ESP"]
+local AccentTeal = Color3.fromRGB(0, 200, 200)
+
+addHeader(ep, "ESP — VISUAL OVERLAY", AccentTeal)
+addToggle(ep, "ESP  [ L ]  (master switch)", "ESPEnabled", false)
+
+addHeader(ep, "COMPONENTS", AccentTeal)
+addToggle(ep, "Box ESP  (2D bounding box)",     "BoxESP",     true)
+addToggle(ep, "Outline  (black border on box)", "OutlineESP", true)
+addToggle(ep, "Health Bar  (left of box)",      "HealthESP",  true)
+addToggle(ep, "Name ESP  (display name above)", "NameESP",    true)
+
+addHeader(ep, "COLOUR", AccentTeal)
+addColorPicker(ep, "ESP / Name Colour", "ESPColor", Color3.fromRGB(75, 115, 255))
+
+addHeader(ep, "RANGE", AccentTeal)
+addSlider(ep, "Max Distance (studs)", "ESPMaxDist", 50, 2000, 1000)
+
+local espStatusLbl = addStatusLabel(ep, "ESP: OFF")
+
+-- ── ANTI-AC PAGE ──────────────────────────────────────────────────
+local acp = pages["AntiAC"]
+local AccentGreen = Color3.fromRGB(60, 210, 100)
+
+addHeader(acp, "ANTI-CHEAT BYPASS", AccentGreen)
+addToggle(acp, "AC Bypass  (master switch)", "ACBypass", true)
+
+addHeader(acp, "MOVEMENT PROTECTION", AccentGreen)
+addToggle(acp, "Smooth Strafe  (velocity, not teleport)", "SmoothStrafe", true)
+addSlider(acp, "Smooth Speed", "StrafeSmooth", 5, 80, 30)
+addToggle(acp, "Anti-Fly Guard  (prevent fly kick)",       "AntiFlying",  true)
+
+addHeader(acp, "SHOOT PROTECTION", AccentGreen)
+addToggle(acp, "Human Delay  (random fire variance)",    "HumanDelay",  true)
+addSlider(acp, "Delay Variance (±ms)", "DelayVariance", 5, 100, 25)
+addToggle(acp, "Micro Jitter  (slight aim randomness)", "MicroJitter", false)
+addSlider(acp, "Jitter Amount (px)", "JitterAmount", 1, 15, 3)
+
+addHeader(acp, "DETECTION AVOIDANCE", AccentGreen)
+addToggle(acp, "GUI Hiding  (mask ScreenGui name)",       "GUIHide",      true)
+addToggle(acp, "Panic Key  [ K ]  — disable everything", "PanicEnabled", true)
+
+local acStatusLbl = addStatusLabel(acp, "Anti-AC: ACTIVE")
+acStatusLbl.TextColor3 = AccentGreen
+
+-- ── TARGET PAGE ───────────────────────────────────────────────────
+local tp = pages["Target"]
+addHeader(tp, "TARGET OPTIONS")
+addToggle(tp, "Auto Retarget (Nearest)", "AutoRetarget", true)
+
+local tRow = Instance.new("Frame"); tRow.Size = UDim2.new(1,0,0,34)
+tRow.BackgroundColor3 = T.Btn; tRow.BorderSizePixel = 0; tRow.Parent = tp
+Instance.new("UICorner", tRow).CornerRadius = UDim.new(0,6)
+local tLbl = Instance.new("TextLabel"); tLbl.Text = "Manual Target Name"
+tLbl.Size = UDim2.new(0.45,0,1,0); tLbl.Position = UDim2.new(0,10,0,0)
+tLbl.BackgroundTransparency = 1; tLbl.TextColor3 = T.Text
+tLbl.TextSize = 12; tLbl.Font = Enum.Font.Gotham
+tLbl.TextXAlignment = Enum.TextXAlignment.Left; tLbl.Parent = tRow
+local tBox = Instance.new("TextBox"); tBox.Size = UDim2.new(0.5,-8,0,24)
+tBox.Position = UDim2.new(0.5,0,0.5,-12); tBox.BackgroundColor3 = T.BG
+tBox.TextColor3 = T.Text; tBox.PlaceholderText = "Leave blank = auto"
+tBox.PlaceholderColor3 = T.TextMuted; tBox.TextSize = 11; tBox.Font = Enum.Font.Gotham
+tBox.BorderSizePixel = 0; tBox.ClearTextOnFocus = false; tBox.Parent = tRow
+Instance.new("UICorner", tBox).CornerRadius = UDim.new(0,5)
+tBox:GetPropertyChangedSignal("Text"):Connect(function() S.TargetName = tBox.Text end)
+
+local curTargetLbl = addStatusLabel(tp, "Current Target: None")
+
+-- ── SETTINGS PAGE ─────────────────────────────────────────────────
+local stp = pages["Settings"]
+addHeader(stp, "KEYBINDS")
+local function infoRow(parent, text)
+    local r = Instance.new("Frame"); r.Size = UDim2.new(1,0,0,28)
+    r.BackgroundColor3 = T.Btn; r.BorderSizePixel = 0; r.Parent = parent
+    Instance.new("UICorner", r).CornerRadius = UDim.new(0,6)
+    local l = Instance.new("TextLabel"); l.Text = text; l.Size = UDim2.new(1,-10,1,0)
+    l.Position = UDim2.new(0,10,0,0); l.BackgroundTransparency = 1
+    l.TextColor3 = T.TextMuted; l.TextSize = 11; l.Font = Enum.Font.Gotham
+    l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = r
+end
+infoRow(stp, "G               —  Toggle Strafe")
+infoRow(stp, "H               —  Toggle Ragebot")
+infoRow(stp, "B               —  Toggle Behind TP")
+infoRow(stp, "N               —  Toggle Blink TP")
+infoRow(stp, "J               —  Toggle Projectile Bypass")
+infoRow(stp, "L               —  Toggle ESP")
+infoRow(stp, "K               —  PANIC (disable all)")
+infoRow(stp, "Right Ctrl  —  Show / Hide Hub")
+
+addHeader(stp, "ABOUT")
+infoRow(stp, "Solix Hub  |  Rivals Edition  |  v3.0")
+infoRow(stp, "Strafe · Ragebot · Behind TP · Blink TP · OOB")
+infoRow(stp, "PC only — Xeno / Delta / KRNL")
+
+-- ═══════════════════════════════════════════════════════════════
+--  SIDEBAR TAB BUTTONS
+-- ═══════════════════════════════════════════════════════════════
+local tabBtns = {}
+local function activateTab(key)
+    for k, d in pairs(tabBtns) do
+        local active = (k == key)
+        d.btn.BackgroundColor3 = active and Color3.fromRGB(28,40,85) or T.Btn
+        d.btn.TextColor3       = active and T.Text or T.TextMuted
+        d.bar.Visible          = active
+        pages[k].Visible       = active
+    end
+end
+
+for _, t in ipairs(tabList) do
+    local btn = Instance.new("TextButton"); btn.Text = t.name
+    btn.Size = UDim2.new(1,0,0,36); btn.BackgroundColor3 = T.Btn
+    btn.TextColor3 = T.TextMuted; btn.TextSize = 11; btn.Font = Enum.Font.Gotham
+    btn.TextXAlignment = Enum.TextXAlignment.Left; btn.BorderSizePixel = 0; btn.Parent = sidebar
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0,6)
+    local pp = Instance.new("UIPadding", btn); pp.PaddingLeft = UDim.new(0,8)
+    local bar = Instance.new("Frame", btn); bar.Size = UDim2.new(0,3,0.6,0)
+    bar.Position = UDim2.new(0,-8,0.2,0); bar.BackgroundColor3 = T.Accent
+    bar.Visible = false; bar.BorderSizePixel = 0
+    Instance.new("UICorner", bar).CornerRadius = UDim.new(1,0)
+    tabBtns[t.key] = { btn = btn, bar = bar }
+    btn.MouseButton1Click:Connect(function() activateTab(t.key) end)
+end
+activateTab("Strafe")
+
+-- ═══════════════════════════════════════════════════════════════
+--  UTILITY
+-- ═══════════════════════════════════════════════════════════════
+local function getChar(p) return p and p.Character end
+local function getRoot(p) local c = getChar(p); return c and c:FindFirstChild("HumanoidRootPart") end
+local function getHum(p)  local c = getChar(p); return c and c:FindFirstChildOfClass("Humanoid") end
+local function isAlive(p)
+    local h = getHum(p)
+    return h and h.Health > 0
+end
+
+local function getNearestEnemy()
+    local best, bestDist = nil, math.huge
+    if not root then return nil end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= lp and isAlive(p) then
+            local pr = getRoot(p)
+            if pr then
+                local d = (pr.Position - root.Position).Magnitude
+                if d < bestDist then bestDist, best = d, p end
+            end
+        end
+    end
+    return best
+end
+
+local function getTarget()
+    if S.TargetName ~= "" then
+        local p = Players:FindFirstChild(S.TargetName)
+        if p and isAlive(p) then return p end
+    end
+    return S.AutoRetarget and getNearestEnemy() or nil
+end
+
+local function getScreenPos(pos)
+    local sp2, onScreen = cam:WorldToScreenPoint(pos)
+    return Vector2.new(sp2.X, sp2.Y), onScreen, sp2.Z
+end
+
+local function inFOV(pos)
+    local screenCentre = Vector2.new(cam.ViewportSize.X/2, cam.ViewportSize.Y/2)
+    local sp2, onScreen = getScreenPos(pos)
+    if not onScreen then return false end
+    local fovRadius = (S.RagebotFOV / 180) * cam.ViewportSize.X / 2
+    return (sp2 - screenCentre).Magnitude <= fovRadius
+end
+
+-- ═══════════════════════════════════════════════════════════════
+--  RAGEBOT CORE
+-- ═══════════════════════════════════════════════════════════════
+local lastShot       = 0
+local silentAimTarget = nil   -- updated every Heartbeat; consumed by RenderStepped
+local RANDOM_PARTS   = {"Head","Torso","UpperTorso","HumanoidRootPart","LeftArm","RightArm"}
+
+local function resolveHitPart(pc)
+    if S.HitPart == "Random" or S.RandomPart then
+        local pool = {}
+        for _, name in ipairs(RANDOM_PARTS) do
+            local p = pc:FindFirstChild(name)
+            if p then pool[#pool+1] = p end
+        end
+        if #pool > 0 then return pool[math.random(1, #pool)] end
+    end
+    return pc:FindFirstChild(S.HitPart)
+        or pc:FindFirstChild("Head")
+        or pc:FindFirstChild("HumanoidRootPart")
+end
+
+local function predictedPosition(part)
+    if not S.Prediction then return part.Position end
+    local vel  = part.AssemblyLinearVelocity
+    local lead = S.PredictionAmt / 100
+    return part.Position + vel * lead
+end
+
+local function canSee(fromPos, toPos, targetChar)
+    if S.Wallbang then return true end
+    if not S.VisibilityCheck then return true end
+    local params = RaycastParams.new()
+    params.FilterDescendantsInstances = { char, targetChar }
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local result = Workspace:Raycast(fromPos, toPos - fromPos, params)
+    return result == nil
+end
+
+local function getBestTarget()
+    local best, bestDist = nil, math.huge
+    local screenCentre   = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+    if not root then return nil end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= lp and isAlive(p) then
+            local pc = getChar(p)
+            if pc then
+                local hitPart = resolveHitPart(pc)
+                if hitPart then
+                    local aimPos = predictedPosition(hitPart)
+                    if (aimPos - root.Position).Magnitude > S.ShootRange then continue end
+                    if not inFOV(aimPos) then continue end
+                    if not canSee(root.Position, aimPos, pc) then continue end
+                    local sp2, onScreen = getScreenPos(aimPos)
+                    if onScreen then
+                        local screenDist = (sp2 - screenCentre).Magnitude
+                        if screenDist < bestDist then
+                            bestDist, best = screenDist, p
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local function triggerBotFired(target)
+    if not S.TriggerBot then return false end
+    local pc = getChar(target)
+    if not pc then return false end
+    local hitPart = resolveHitPart(pc)
+    if not hitPart then return false end
+    local aimPos = predictedPosition(hitPart)
+    local screenCentre = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+    local sp2, onScreen = getScreenPos(aimPos)
+    if not onScreen then return false end
+    return (sp2 - screenCentre).Magnitude <= S.TriggerFOV
+end
+
+-- applySilentAim is called from RenderStepped every frame so the
+-- game's own camera controller (which also runs on RenderStepped)
+-- cannot override our aim lock after we set it.
+-- We just expose the helper here; the actual lock is in RenderStepped.
+local function applySilentAim(target)
+    if not S.SilentAim or not target then
+        silentAimTarget = nil
+        return
+    end
+    silentAimTarget = target  -- RenderStepped picks this up and locks the camera
+end
+
+-- ── Rivals internal fire remote ────────────────────────────────
+local function rivalsShootPos(from, to, targetChar)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { char, targetChar }
+    params.IgnoreWater = true
+    if not Workspace:Raycast(from, to - from, params) then return from end
+    for _, h in ipairs(RIVALS_SHOOT_HEIGHTS) do
+        local p = from + Vector3.new(0, h, 0)
+        if not Workspace:Raycast(p, to - p, params) then return p end
+    end
+    return nil
+end
+
+local function rivalsFireData(pos, target)
+    local t  = target.Position
+    local l  = CFrame.lookAt(pos, t)
+    local x, y, z = l:ToOrientation()
+    local e  = {[utf8.char(0)]=pos.X,[utf8.char(1)]=pos.Y,[utf8.char(2)]=pos.Z,[utf8.char(3)]=x,[utf8.char(4)]=y,[utf8.char(5)]=z}
+    local o  = target.CFrame:ToObjectSpace(CFrame.new(t))
+    local a, b, c = o:ToOrientation()
+    return {[utf8.char(1)]={[utf8.char(0)]=e,[utf8.char(1)]=e,[utf8.char(2)]=target,[utf8.char(3)]={[utf8.char(0)]=o.X,[utf8.char(1)]=o.Y,[utf8.char(2)]=o.Z,[utf8.char(3)]=a,[utf8.char(4)]=b,[utf8.char(5)]=c}}}
+end
+
+local function rivalsFireAtTarget(targetPlayer)
+    if not rivalsReady then return end
+    if not targetPlayer then return end
+    pcall(function()
+        local f = rivalsFighter.LocalFighter
+        if not f then return end
+        local item = f.EquippedItem
+        if not item or not item.Info then return end
+        if (item:Get("Ammo") or 0) <= 0 then return end
+        if item._shoot_cooldown and tick() < item._shoot_cooldown then return end
+        local head = targetPlayer.Character and targetPlayer.Character:FindFirstChild("Head")
+        if not head then return end
+
+        local sp
+        if S.Wallbang then
+            -- Wallbang ON: still use the height-scan first so we get a real angle.
+            -- Fall back to camera position only if no clear height exists.
+            sp = rivalsShootPos(cam.CFrame.Position, head.Position, targetPlayer.Character)
+                or cam.CFrame.Position
+        else
+            sp = rivalsShootPos(cam.CFrame.Position, head.Position, targetPlayer.Character)
+            if not sp then return end
+        end
+
+        -- ── Angle bypass ─────────────────────────────────────────────
+        -- Rivals server validates: lookVector:Dot(fireDirection) >= 0.707
+        -- (roughly a 45° cone around where the character is facing).
+        -- If our character is not looking at the target the shot is destroyed.
+        -- Fix: temporarily snap HRP to face the shoot position, fire, restore.
+        local prevCF = root and root.CFrame
+        if root then
+            -- Face from our real position toward the chosen shoot position,
+            -- then toward the target — keeps the trajectory plausible.
+            local faceDir = (head.Position - sp)
+            if faceDir.Magnitude > 0.1 then
+                root.CFrame = CFrame.new(root.Position, root.Position + faceDir)
+            end
+        end
+
+        local oid = item:Get("ObjectID")
+        if not oid then
+            if prevCF and root then root.CFrame = prevCF end
+            return
+        end
+        local se = rivalsEnums:ToEnum("StartShooting")
+        if not se then
+            if prevCF and root then root.CFrame = prevCF end
+            return
+        end
+
+        ReplicatedStorage.Remotes.Replication.Fighter.UseItem:FireServer(
+            oid, se, rivalsFireData(sp, head), nil
+        )
+
+        -- Restore character facing after the remote is sent
+        if prevCF and root then
+            task.defer(function() if root then root.CFrame = prevCF end end)
+        end
+    end)
+end
+
+-- ── Standard tool fire ────────────────────────────────────────
+-- Rivals weapons don't respond to tool:Activate() at all.
+-- So if the Rivals modules loaded successfully, ALWAYS use the
+-- internal remote — regardless of which toggle fired this call.
+-- Only fall back to tool:Activate() if the modules aren't ready.
+local function fireEquippedTool(target)
+    if math.random(1, 100) > S.HitChance then return end
+
+    -- Rivals remote: works for every Rivals weapon (guns, bows, etc.)
+    if rivalsReady then
+        rivalsFireAtTarget(target)
+        return
+    end
+
+    -- Fallback for non-Rivals executors / module not yet loaded
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    if not tool then return end
+    local ok = pcall(function() tool:Activate() end)
+    if not ok then
+        local rem = tool:FindFirstChildOfClass("RemoteEvent")
+        if rem then
+            local pc     = target and getChar(target)
+            local part   = pc and resolveHitPart(pc)
+            local aimPos = part and predictedPosition(part) or Vector3.zero
+            pcall(function() rem:FireServer(aimPos) end)
+        end
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════════
+--  BEHIND TP CORE
+-- ═══════════════════════════════════════════════════════════════
+-- Teleport behind the locked target while floating above them.
+-- "Behind" = away from the target's LookVector so we sit at their back.
+local function applyBehindTP(targetPlayer)
+    if not S.BehindTP or not S.RagebotEnabled then return end
+    if not root then return end
+    local tRoot = getRoot(targetPlayer)
+    if not tRoot then return end
+
+    -- Get behind position: opposite of target's look direction
+    local tCF     = tRoot.CFrame
+    local behindDir = -tCF.LookVector  -- step behind their back
+    local skyPos  = tRoot.Position
+        + behindDir  * S.BehindTPDist
+        + Vector3.new(0, S.BehindTPHeight, 0)
+
+    -- Smoothly move there; face the target
+    root.CFrame = CFrame.new(skyPos, tRoot.Position)
+end
+
+-- ═══════════════════════════════════════════════════════════════
+--  WEAPON HIDE CORE
+-- ═══════════════════════════════════════════════════════════════
+local weaponHidden         = false
+local weaponOrigTransparency = {}
+
+local function hideWeapon()
+    if weaponHidden then return end
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    if not tool then return end
+    weaponOrigTransparency = {}
+    for _, p in ipairs(tool:GetDescendants()) do
+        if p:IsA("BasePart") or p:IsA("MeshPart") then
+            weaponOrigTransparency[p] = p.Transparency
+            p.Transparency = 1
+        end
+    end
+    weaponHidden = true
+end
+
+local function showWeapon()
+    if not weaponHidden then return end
+    for part, trans in pairs(weaponOrigTransparency) do
+        if part and part.Parent then
+            part.Transparency = trans
+        end
+    end
+    weaponOrigTransparency = {}
+    weaponHidden = false
+end
+
+-- ═══════════════════════════════════════════════════════════════
+--  OOB DISABLE CORE
+-- ═══════════════════════════════════════════════════════════════
+-- Finds kill zones / out-of-bounds parts and disables their touch.
+local OOB_NAMES = {"oob","outofbounds","killzone","deathzone","killbrick","boundary","killaura","void","border","death","kill"}
+
+local function isOOBPart(part)
+    if not part:IsA("BasePart") then return false end
+    local n = part.Name:lower()
+    for _, kw in ipairs(OOB_NAMES) do
+        if n:find(kw) then return true end
+    end
+    -- Also match very large, invisible kill bricks common in Rivals
+    if part.Transparency >= 0.9 and part.CanCollide == false and part.Size.Magnitude > 200 then
+        return true
+    end
+    return false
+end
+
+local disabledOOBParts = {}
+
+local function tryDisableOOBPart(part)
+    if not S.DisableOOB then return end
+    if not isOOBPart(part) then return end
+    if disabledOOBParts[part] then return end
+    disabledOOBParts[part] = true
+    pcall(function() part.CanTouch = false end)
+end
+
+local function applyOOBDisable()
+    for _, desc in ipairs(Workspace:GetDescendants()) do
+        tryDisableOOBPart(desc)
+    end
+end
+
+-- Watch for new parts (map changes / zone resets)
+Workspace.DescendantAdded:Connect(function(desc)
+    if S.DisableOOB then tryDisableOOBPart(desc) end
+end)
+
+task.defer(applyOOBDisable)
+
+-- ═══════════════════════════════════════════════════════════════
+--  BLINK TP CORE  (Attack Detection + Counter)
+-- ═══════════════════════════════════════════════════════════════
+-- Detect enemy melee/ranged attacks via animation tracking.
+-- Blink away on attack start; counter-fire on attack end.
+
+local ATTACK_ANIM_KEYWORDS = {
+    "attack","swing","slash","punch","kick","strike","combo",
+    "melee","stab","shoot","fire","throw","charge","lunge","dash"
+}
+
+local attackingState  = {}  -- [player] = bool — was enemy attacking last check?
+local blinkCooldown   = 0
+local BLINK_COOLDOWN  = 1.2 -- seconds between blinks so we don't spam
+
+local function isAttackAnim(name)
+    local n = name:lower()
+    for _, kw in ipairs(ATTACK_ANIM_KEYWORDS) do
+        if n:find(kw) then return true end
+    end
+    return false
+end
+
+local function getEnemyAnimator(player)
+    local pc = getChar(player)
+    if not pc then return nil end
+    local h = pc:FindFirstChildOfClass("Humanoid")
+    if not h then return nil end
+    return h:FindFirstChildOfClass("Animator")
+end
+
+-- Check if an enemy is currently playing an attack animation
+local function enemyIsAttacking(player)
+    local anim = getEnemyAnimator(player)
+    if not anim then return false end
+    local tracks = anim:GetPlayingAnimationTracks()
+    for _, track in ipairs(tracks) do
+        local animName = track.Animation and track.Animation.Name or ""
+        if isAttackAnim(animName) then return true end
+    end
+    return false
+end
+
+-- Blink to a safe position away from the attacker
+local function executeBlink(attacker)
+    if not root then return end
+    local now = tick()
+    if now - blinkCooldown < BLINK_COOLDOWN then return end
+    blinkCooldown = now
+
+    local ar = getRoot(attacker)
+    local fromPos = root.Position
+
+    -- Pick a random direction away from the attacker
+    local awayDir
+    if ar then
+        awayDir = (fromPos - ar.Position)
+        if awayDir.Magnitude < 0.1 then awayDir = Vector3.new(1,0,0) end
+        awayDir = awayDir.Unit
+    else
+        local angle = math.random() * math.pi * 2
+        awayDir = Vector3.new(math.cos(angle), 0, math.sin(angle))
+    end
+
+    local blinkPos = fromPos
+        + Vector3.new(awayDir.X * S.BlinkDist, S.BlinkHeight, awayDir.Z * S.BlinkDist)
+
+    root.CFrame = CFrame.new(blinkPos)
+
+    blinkStatusLbl.Text      = "BLINKED → away from " .. attacker.Name
+    blinkStatusLbl.TextColor3 = Color3.fromRGB(255, 220, 50)
+end
+
+-- Main blink TP polling loop — runs every ~0.08s
+task.spawn(function()
+    while true do
+        task.wait(0.08)
+        if not S.BlinkTP or not root then continue end
+
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p == lp then continue end
+            if not isAlive(p) then
+                attackingState[p] = false
+                continue
+            end
+
+            local pr = getRoot(p)
+            if not pr then continue end
+
+            local dist = (pr.Position - root.Position).Magnitude
+            local wasAttacking = attackingState[p] or false
+            local nowAttacking  = (dist <= S.BlinkRange) and enemyIsAttacking(p)
+
+            attackingState[p] = nowAttacking
+
+            if nowAttacking and not wasAttacking then
+                -- Enemy just started attacking — blink
+                executeBlink(p)
+
+            elseif wasAttacking and not nowAttacking then
+                -- Enemy just stopped attacking — counter-fire
+                blinkStatusLbl.Text       = "Counter-firing → " .. p.Name
+                blinkStatusLbl.TextColor3  = Color3.fromRGB(70, 210, 110)
+
+                if S.CounterOnStop and S.RagebotEnabled then
+                    task.delay(0.05, function()
+                        fireEquippedTool(p)
+                    end)
+                end
+
+                task.delay(1.5, function()
+                    if blinkStatusLbl.Text:find("Counter") then
+                        blinkStatusLbl.Text       = "Blink TP: IDLE"
+                        blinkStatusLbl.TextColor3  = T.TextMuted
+                    end
+                end)
+            end
+        end
+
+        if not S.BlinkTP then
+            blinkStatusLbl.Text       = "Blink TP: OFF"
+            blinkStatusLbl.TextColor3  = T.TextMuted
+        end
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════════
+--  PROJECTILE BYPASS CORE
+-- ═══════════════════════════════════════════════════════════════
+-- Rivals patch status (as of latest server-side rewrite):
+--   Bullets/Guns  — client physics, BasePart hook works ✓
+--   Slingshot     — client physics, BasePart hook works ✓  (NOT patched)
+--   Bow/Arrows    — server-side, BasePart hook does nothing → use Rivals remote
+--   Daggers       — server-side, BasePart hook does nothing → use Rivals remote
+local PROJ_KEYWORDS = {
+    bullet   = {"bullet","shot","pellet","ball","round"},
+    arrow    = {"arrow","bolt","shaft"},
+    dagger   = {"dagger","knife","throw","blade","shard"},
+    slingshot= {"sling","pebble","rock","stone","pellet"},
+}
+
+-- Keywords for weapons that still use client-side BasePart physics
+local CLIENT_PROJ_KEYWORDS = {
+    bullet   = {"bullet","shot","ball","round"},
+    slingshot= {"sling","pebble","rock","stone","pellet"},
+}
+
+local expandedParts = {}
+
+-- Only match client-side projectiles (Bullets + Slingshot)
+local function isClientProjEnabled(name)
+    name = name:lower()
+    if S.BulletBypass then
+        for _, kw in ipairs(CLIENT_PROJ_KEYWORDS.bullet) do if name:find(kw) then return true end end
+    end
+    if S.SlingshotBypass then
+        for _, kw in ipairs(CLIENT_PROJ_KEYWORDS.slingshot) do if name:find(kw) then return true end end
+    end
+    return false
+end
+
+-- Legacy alias used elsewhere — kept for compatibility
+local function isProjEnabled(name)
+    return isClientProjEnabled(name)
+end
+
+local function getEnemyRoot()
+    local t = getTarget()
+    return t and getRoot(t)
+end
+
+local function handleProjectile(part)
+    if not S.ProjBypass then return end
+    if not (part:IsA("BasePart") or part:IsA("MeshPart") or part:IsA("SpecialMesh")) then return end
+    if not isProjEnabled(part.Name) then return end
+
+    -- NOTE: Rivals uses internal server-side hit detection — it does NOT create
+    -- visible BasePart projectiles. This branch handles other Roblox games
+    -- that DO spawn physics parts (DOORS, Arsenal, etc.).
+    task.delay(0.03, function()
+        if not part or not part.Parent then return end
+        local enemyRoot = getEnemyRoot()
+
+        if S.ProjSpeedBoost and part:IsA("BasePart") then
+            local vel = part.AssemblyLinearVelocity
+            if vel.Magnitude > 0.5 then
+                if enemyRoot then
+                    local dir = (enemyRoot.Position - part.Position).Unit
+                    part.AssemblyLinearVelocity = dir * (vel.Magnitude * S.ProjSpeedMult)
+                else
+                    part.AssemblyLinearVelocity = vel * S.ProjSpeedMult
+                end
+            end
+        end
+
+        if S.ProjWallbang and enemyRoot and part:IsA("BasePart") then
+            local params = RaycastParams.new()
+            params.FilterDescendantsInstances = { char, part }
+            params.FilterType = Enum.RaycastFilterType.Exclude
+            local dir    = (enemyRoot.Position - part.Position)
+            local dist   = dir.Magnitude
+            local result = Workspace:Raycast(part.Position, dir, params)
+            if result and result.Distance < dist then
+                local pastWall = result.Position + dir.Unit * 1.5
+                part.CFrame = CFrame.new(pastWall)
+                if part.AssemblyLinearVelocity.Magnitude > 0.5 then
+                    part.AssemblyLinearVelocity = dir.Unit * part.AssemblyLinearVelocity.Magnitude
+                end
+            end
+        end
+    end)
+end
+
+-- ── Rivals-specific ProjWallbang loop ─────────────────────────
+-- Rivals never spawns BasePart projectiles so the hook above never
+-- triggers. Instead we run a fast loop that fires the Rivals remote
+-- with Wallbang = true whenever ProjBypass + ProjWallbang are both on.
+local rivalsWallbangLastShot = 0
+task.spawn(function()
+    while true do
+        task.wait(0.05)
+        if not S.ProjBypass or not S.ProjWallbang then continue end
+        if not rivalsReady then continue end
+        local now = tick()
+        if now - rivalsWallbangLastShot < 0.15 then continue end  -- ~6 shots/sec cap
+        local t = getTarget()
+        if not t then continue end
+        rivalsWallbangLastShot = now
+        -- Force Wallbang ON just for this shot, then restore
+        local prev = S.Wallbang
+        S.Wallbang = true
+        rivalsFireAtTarget(t)
+        S.Wallbang = prev
+    end
+end)
+
+-- ── Server-side Bow + Dagger bypass loop ──────────────────────
+-- Bow and Daggers are now server-side in Rivals — BasePart hooks do
+-- nothing. Instead we fire via the Rivals UseItem remote directly.
+-- ArrowBypass / DaggerBypass toggles control this loop.
+local serverProjLastShot = 0
+task.spawn(function()
+    while true do
+        task.wait(0.05)
+        if not S.ProjBypass then continue end
+        if not (S.ArrowBypass or S.DaggerBypass) then continue end
+        if not rivalsReady then continue end
+        local now = tick()
+        if now - serverProjLastShot < 0.12 then continue end   -- ~8 shots/sec cap
+        local t = getTarget()
+        if not t then continue end
+        serverProjLastShot = now
+        -- Check if the equipped item is a bow or dagger before firing
+        pcall(function()
+            local f = rivalsFighter.LocalFighter
+            if not f then return end
+            local item = f.EquippedItem
+            if not item or not item.Info then return end
+            local itemName = (item.Info.Name or ""):lower()
+            local isBow    = itemName:find("bow") or itemName:find("arrow")
+            local isDagger = itemName:find("dagger") or itemName:find("knife") or itemName:find("throw")
+            if isBow    and not S.ArrowBypass  then return end
+            if isDagger and not S.DaggerBypass then return end
+            -- Fire with wallbang ON so the remote ignores walls
+            local prev = S.Wallbang
+            S.Wallbang = true
+            rivalsFireAtTarget(t)
+            S.Wallbang = prev
+        end)
+    end
+end)
+
+local function applyHitboxExpander()
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= lp then
+            local pc = getChar(p)
+            if pc then
+                for _, partName in ipairs({"HumanoidRootPart","Torso","UpperTorso","Head"}) do
+                    local part = pc:FindFirstChild(partName)
+                    if part and part:IsA("BasePart") then
+                        local key = part:GetFullName()
+                        if S.HitboxExpander then
+                            if not expandedParts[key] then expandedParts[key] = part.Size end
+                            part.Size = Vector3.new(S.HitboxSize, S.HitboxSize, S.HitboxSize)
+                        elseif expandedParts[key] then
+                            part.Size = expandedParts[key]; expandedParts[key] = nil
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function restoreAllHitboxes()
+    for key, origSize in pairs(expandedParts) do
+        local parts = string.split(key, ".")
+        local obj = game
+        for _, segment in ipairs(parts) do
+            obj = obj:FindFirstChild(segment)
+            if not obj then break end
+        end
+        if obj and obj:IsA("BasePart") then obj.Size = origSize end
+        expandedParts[key] = nil
+    end
+end
+
+Workspace.DescendantAdded:Connect(function(desc)
+    if not S.ProjBypass then return end
+    if desc:IsA("BasePart") or desc:IsA("MeshPart") then handleProjectile(desc) end
+end)
+
+lp.CharacterAdded:Connect(function(c)
+    c.ChildAdded:Connect(function(child)
+        if child:IsA("Tool") then
+            child.Activated:Connect(function()
+                task.delay(0.05, function()
+                    for _, desc in ipairs(Workspace:GetDescendants()) do
+                        handleProjectile(desc)
+                    end
+                end)
+            end)
+        end
+    end)
+end)
+
+-- ═══════════════════════════════════════════════════════════════
+--  ANTI-CHEAT BYPASS CORE
+-- ═══════════════════════════════════════════════════════════════
+local function applyGUIHide()
+    if S.GUIHide and gui and gui.Parent then
+        gui.Name = "RobloxGui_" .. tostring(math.random(1000, 9999))
+    end
+end
+task.defer(applyGUIHide)
+
+local function humanFireDelay()
+    local base = S.RagebotDelay
+    if S.HumanDelay and S.ACBypass then
+        base = math.max(0, base + math.random(-S.DelayVariance, S.DelayVariance))
+    end
+    return base / 1000
+end
+
+local function applyMicroJitter()
+    if not S.MicroJitter or not S.ACBypass then return end
+    local jx = (math.random()-0.5)*2*S.JitterAmount
+    local jy = (math.random()-0.5)*2*S.JitterAmount
+    cam.CFrame = cam.CFrame * CFrame.Angles(math.rad(jy*0.05), math.rad(jx*0.05), 0)
+end
+
+local function antiFlying()
+    if not S.AntiFlying or not S.ACBypass then return end
+    if not root or not hum then return end
+    local state = hum:GetState()
+    if state == Enum.HumanoidStateType.Physics or state == Enum.HumanoidStateType.FallingDown then
+        hum:ChangeState(Enum.HumanoidStateType.Freefall)
+    end
+end
+
+local function panicDisable()
+    S.StrafeEnabled  = false
+    S.RagebotEnabled = false
+    S.AutoShoot      = false
+    S.TriggerBot     = false
+    S.SilentAim      = false
+    S.HitboxExpander = false
+    S.ProjBypass     = false
+    S.ProjSpeedBoost = false
+    S.ProjWallbang   = false
+    S.ESPEnabled     = false
+    S.BehindTP       = false
+    S.BlinkTP        = false
+    restoreAllHitboxes()
+    showWeapon()
+    rbStatusLbl.Text        = "Ragebot: OFF";      rbStatusLbl.TextColor3     = T.TextMuted
+    bypassStatusLbl.Text    = "Bypass: OFF";        bypassStatusLbl.TextColor3 = T.TextMuted
+    espStatusLbl.Text       = "ESP: OFF";           espStatusLbl.TextColor3    = T.TextMuted
+    acStatusLbl.Text        = "PANIC — All OFF";    acStatusLbl.TextColor3     = Color3.fromRGB(220,50,50)
+    blinkStatusLbl.Text     = "Blink TP: OFF";      blinkStatusLbl.TextColor3  = T.TextMuted
+end
+
+-- ═══════════════════════════════════════════════════════════════
+--  ESP CORE  (Drawing API — executor only)
+-- ═══════════════════════════════════════════════════════════════
+local espObjects = {}
+
+local function newESPSet()
+    local function sq(filled, thickness)
+        local s = Drawing.new("Square")
+        s.Filled = filled or false; s.Thickness = thickness or 1.5; s.Visible = false
+        return s
+    end
+    local function tx()
+        local t = Drawing.new("Text")
+        t.Size=13; t.Font=Drawing.Fonts.UI; t.Center=true; t.Outline=true
+        t.OutlineColor=Color3.new(0,0,0); t.Visible=false
+        return t
+    end
+    return { outline=sq(false,3), box=sq(false,1.5), healthBg=sq(true,1), healthFill=sq(true,1), name=tx() }
+end
+
+local function removeESPSet(player)
+    local set = espObjects[player]
+    if not set then return end
+    for _, obj in pairs(set) do pcall(function() obj:Remove() end) end
+    espObjects[player] = nil
+end
+
+local function hideESPSet(set)
+    for _, obj in pairs(set) do obj.Visible = false end
+end
+
+for _, p in ipairs(Players:GetPlayers()) do
+    if p ~= lp then espObjects[p] = newESPSet() end
+end
+Players.PlayerAdded:Connect(function(p)
+    if p ~= lp then espObjects[p] = newESPSet() end
+end)
+Players.PlayerRemoving:Connect(function(p) removeESPSet(p) end)
+
+local function updateESP()
+    local myRoot = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+    for player, set in pairs(espObjects) do
+        if not S.ESPEnabled then hideESPSet(set); continue end
+        local pchar = player.Character
+        if not pchar then hideESPSet(set); continue end
+        local phrp  = pchar:FindFirstChild("HumanoidRootPart")
+        local phead = pchar:FindFirstChild("Head")
+        local phum  = pchar:FindFirstChildOfClass("Humanoid")
+        if not phrp or not phead or not phum then hideESPSet(set); continue end
+        if phum.Health <= 0 then hideESPSet(set); continue end
+        if myRoot and (phrp.Position-myRoot.Position).Magnitude > S.ESPMaxDist then hideESPSet(set); continue end
+
+        local topPos = phead.Position + Vector3.new(0, phead.Size.Y*0.5+0.1, 0)
+        local botPos = phrp.Position  - Vector3.new(0, 3.1, 0)
+        local topV = cam:WorldToViewportPoint(topPos)
+        local botV = cam:WorldToViewportPoint(botPos)
+        if topV.Z <= 0 then hideESPSet(set); continue end
+        local boxH = math.abs(botV.Y - topV.Y)
+        if boxH < 4 then hideESPSet(set); continue end
+        local boxW = boxH*0.5; local boxX = topV.X-boxW*0.5; local boxY = topV.Y
+        local espCol = S.ESPColor
+
+        if S.BoxESP then
+            if S.OutlineESP then
+                set.outline.Visible=true; set.outline.Color=Color3.new(0,0,0); set.outline.Thickness=3
+                set.outline.Size=Vector2.new(boxW+3,boxH+3); set.outline.Position=Vector2.new(boxX-1.5,boxY-1.5)
+            else set.outline.Visible=false end
+            set.box.Visible=true; set.box.Color=espCol; set.box.Thickness=1.5
+            set.box.Size=Vector2.new(boxW,boxH); set.box.Position=Vector2.new(boxX,boxY)
+        else set.box.Visible=false; set.outline.Visible=false end
+
+        if S.HealthESP then
+            local hpPct = math.clamp(phum.Health/phum.MaxHealth, 0, 1)
+            local hpColor = Color3.fromRGB(math.floor((1-hpPct)*220), math.floor(hpPct*210), 40)
+            local barX = boxX-7
+            set.healthBg.Visible=true; set.healthBg.Color=Color3.fromRGB(25,25,25)
+            set.healthBg.Size=Vector2.new(4,boxH); set.healthBg.Position=Vector2.new(barX,boxY)
+            local fillH = boxH*hpPct
+            set.healthFill.Visible=true; set.healthFill.Color=hpColor
+            set.healthFill.Size=Vector2.new(4,fillH); set.healthFill.Position=Vector2.new(barX,boxY+(boxH-fillH))
+        else set.healthBg.Visible=false; set.healthFill.Visible=false end
+
+        if S.NameESP then
+            local fontSize = math.clamp(math.floor(13*(180/math.max(topV.Z,40))),8,16)
+            set.name.Visible=true; set.name.Color=espCol; set.name.Text=player.DisplayName
+            set.name.Size=fontSize; set.name.Position=Vector2.new(topV.X,boxY-fontSize-3)
+        else set.name.Visible=false end
+    end
+end
+
+RunService.RenderStepped:Connect(function()
+    if not pcall(updateESP) then end
+
+    -- Silent Aim: lock camera AFTER the game camera updates so it wins every frame
+    if S.SilentAim and silentAimTarget then
+        local pc = getChar(silentAimTarget)
+        if pc then
+            local hitPart = resolveHitPart(pc)
+            if hitPart then
+                local aimPos = predictedPosition(hitPart)
+                cam.CFrame = CFrame.new(cam.CFrame.Position, aimPos)
+            end
+        end
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════════
+--  STRAFE CORE
+-- ═══════════════════════════════════════════════════════════════
+local angle = 0
+
+-- ═══════════════════════════════════════════════════════════════
+--  MAIN LOOP
+-- ═══════════════════════════════════════════════════════════════
+RunService.Heartbeat:Connect(function(dt)
+    char = lp.Character
+    if not char then return end
+    root = char:FindFirstChild("HumanoidRootPart")
+    hum  = char:FindFirstChildOfClass("Humanoid")
+    if not root or not hum or hum.Health <= 0 then return end
+
+    -- ── Anti-AC ──────────────────────────────────────────────────
+    if S.ACBypass then antiFlying() end
+
+    -- ── OOB Disable (re-scan periodically handled by DescendantAdded; initial scan at top)
+    -- Inline re-disable in case parts are re-enabled by the server
+    if S.DisableOOB then
+        for part, _ in pairs(disabledOOBParts) do
+            if part and part.Parent then
+                pcall(function() part.CanTouch = false end)
+            end
+        end
+    end
+
+    -- ── Hitbox Expander ───────────────────────────────────────────
+    if S.HitboxExpander or next(expandedParts) ~= nil then
+        applyHitboxExpander()
+        bypassStatusLbl.Text = S.HitboxExpander
+            and ("Hitbox Expander: ON  [" .. S.HitboxSize .. " studs]")
+            or  "Bypass: OFF"
+        bypassStatusLbl.TextColor3 = S.HitboxExpander and Color3.fromRGB(230,190,50) or T.TextMuted
+    end
+    if S.ProjBypass and not S.HitboxExpander then
+        bypassStatusLbl.Text = "Proj Bypass: ACTIVE"
+        bypassStatusLbl.TextColor3 = Color3.fromRGB(230,190,50)
+    elseif not S.ProjBypass and not S.HitboxExpander then
+        bypassStatusLbl.Text = "Bypass: OFF"
+        bypassStatusLbl.TextColor3 = T.TextMuted
+    end
+
+    -- ── Ragebot ───────────────────────────────────────────────────
+    if S.RagebotEnabled then
+        local rb = getBestTarget()
+        if rb then
+            local rbRoot = getRoot(rb)
+            local dist   = rbRoot and math.floor((rbRoot.Position - root.Position).Magnitude) or 0
+            local losTag = S.VisibilityCheck and (S.Wallbang and " [WB]" or " [LOS]") or " [NO-VIS]"
+            rbStatusLbl.Text      = "LOCKED → " .. rb.Name .. "  " .. dist .. "m" .. losTag
+            rbStatusLbl.TextColor3 = Color3.fromRGB(70, 210, 110)
+
+            applySilentAim(rb)
+
+            -- Behind TP — position ourselves behind the target while floating
+            applyBehindTP(rb)
+
+            -- Weapon visibility — hide when behind-tp/sky is active
+            if S.WeaponHide and (S.BehindTP or S.SkyStrafe) then
+                hideWeapon()
+            else
+                showWeapon()
+            end
+
+            -- Auto fire
+            local now      = tick()
+            local cooldown = humanFireDelay()
+            local canFire  = (now - lastShot) >= cooldown
+
+            if canFire then
+                local shouldFire = false
+                if S.AutoShoot      then shouldFire = true end
+                if S.RivalsAutoShoot then shouldFire = true end
+                if S.TriggerBot and triggerBotFired(rb) then shouldFire = true end
+
+                if shouldFire then
+                    lastShot = now
+                    applyMicroJitter()
+                    fireEquippedTool(rb)
+                end
+            end
+        else
+            rbStatusLbl.Text      = "Ragebot: Searching..."
+            rbStatusLbl.TextColor3 = T.TextMuted
+            silentAimTarget = nil  -- no target, release camera lock
+            if S.WeaponHide then showWeapon() end
+        end
+    else
+        rbStatusLbl.Text      = "Ragebot: OFF"
+        rbStatusLbl.TextColor3 = T.TextMuted
+        silentAimTarget = nil  -- ragebot off, release camera lock
+        if S.WeaponHide then showWeapon() end
+    end
+
+    -- ── Target Strafe ─────────────────────────────────────────────
+    -- Skip strafe movement when Behind TP is active (Behind TP takes priority)
+    if not S.StrafeEnabled or (S.BehindTP and S.RagebotEnabled) then return end
+
+    local target = getTarget()
+    if not target then
+        curTargetLbl.Text = "Current Target: None"
+        return
+    end
+    local troot = getRoot(target)
+    if not troot then return end
+
+    curTargetLbl.Text = "Current Target: " .. target.Name
+
+    angle = angle + (S.StrafeSpeed * S.StrafeDirection * dt)
+    local r = S.StrafeRadius
+
+    local targetY = S.SkyStrafe
+        and (troot.Position.Y + S.SkyHeight)
+        or   root.Position.Y
+
+    local orbitPos = Vector3.new(
+        troot.Position.X + math.cos(angle) * r,
+        targetY,
+        troot.Position.Z + math.sin(angle) * r
+    )
+
+    local flatLook = Vector3.new(troot.Position.X, orbitPos.Y, troot.Position.Z)
+
+    if S.SmoothStrafe and S.ACBypass then
+        local moveVec = orbitPos - root.Position
+        root.AssemblyLinearVelocity = Vector3.new(
+            moveVec.X * S.StrafeSmooth,
+            root.AssemblyLinearVelocity.Y,
+            moveVec.Z * S.StrafeSmooth
+        )
+        if S.FaceTarget then
+            local cf = root.CFrame
+            root.CFrame = CFrame.new(cf.Position, Vector3.new(flatLook.X, cf.Position.Y, flatLook.Z))
+        end
+    else
+        if S.FaceTarget then
+            root.CFrame = CFrame.new(orbitPos, flatLook)
+        else
+            root.CFrame = CFrame.new(orbitPos)
+        end
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════════
+--  HOTKEYS
+-- ═══════════════════════════════════════════════════════════════
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    local k = input.KeyCode
+
+    if k == Enum.KeyCode.G then
+        S.StrafeEnabled = not S.StrafeEnabled
+    end
+
+    if k == Enum.KeyCode.H then
+        S.RagebotEnabled = not S.RagebotEnabled
+        rbStatusLbl.Text      = S.RagebotEnabled and "Ragebot: Searching..." or "Ragebot: OFF"
+        rbStatusLbl.TextColor3 = S.RagebotEnabled and T.Accent or T.TextMuted
+        if not S.RagebotEnabled then showWeapon() end
+    end
+
+    if k == Enum.KeyCode.B then
+        S.BehindTP = not S.BehindTP
+    end
+
+    if k == Enum.KeyCode.N then
+        S.BlinkTP = not S.BlinkTP
+        blinkStatusLbl.Text       = S.BlinkTP and "Blink TP: IDLE" or "Blink TP: OFF"
+        blinkStatusLbl.TextColor3  = S.BlinkTP and T.Accent or T.TextMuted
+    end
+
+    if k == Enum.KeyCode.L then
+        S.ESPEnabled = not S.ESPEnabled
+        espStatusLbl.Text       = S.ESPEnabled and "ESP: ACTIVE" or "ESP: OFF"
+        espStatusLbl.TextColor3  = S.ESPEnabled and AccentTeal or T.TextMuted
+    end
+
+    if k == Enum.KeyCode.K and S.PanicEnabled then
+        panicDisable()
+    end
+
+    if k == Enum.KeyCode.J then
+        local newState = not (S.ProjBypass or S.HitboxExpander)
+        S.ProjBypass     = newState
+        S.HitboxExpander = newState
+        if not newState then restoreAllHitboxes() end
+        bypassStatusLbl.Text      = newState and "Proj Bypass: ACTIVE" or "Bypass: OFF"
+        bypassStatusLbl.TextColor3 = newState and Color3.fromRGB(230,190,50) or T.TextMuted
+    end
+
+    if k == Enum.KeyCode.RightControl then
+        setHubVisible(not win.Visible)
+    end
+end)
